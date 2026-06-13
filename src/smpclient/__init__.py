@@ -180,11 +180,22 @@ class SMPClient:
             async with timeout(timeout_s):
                 frame = await self._transport.send_and_receive(request.BYTES)
         except asyncio.TimeoutError:
-            timeout_message: Final = f"Timeout ({timeout_s}s) waiting for request {request}"
+            timeout_message = f"Timeout ({timeout_s}s) waiting for request {request}"
             logger.error(timeout_message)
             raise TimeoutError(timeout_message)
 
         header = smpheader.Header.loads(frame[: smpheader.Header.SIZE])
+
+        while header.sequence < request.header.sequence:
+            logger.warning(f"Bad sequence {header.sequence}, expected {request.header.sequence}, receive next response")
+            try:
+                async with timeout(timeout_s):
+                    frame = await self._transport.receive()
+                    header = smpheader.Header.loads(frame[: smpheader.Header.SIZE])
+            except asyncio.TimeoutError:
+                timeout_message = f"Timeout ({timeout_s}s) waiting for request {request}"
+                logger.error(timeout_message)
+                raise TimeoutError(timeout_message)
 
         if header.sequence != request.header.sequence:
             raise SMPBadSequence(
@@ -535,4 +546,6 @@ class SMPClient:
             else:
                 assert_never(mcumgr_parameters)
         except TimeoutError:
-            logger.warning("Timeout waiting for MCUMgr parameters")
+            timeout_message = f"Timeout waiting for MCUMgr parameters"
+            logger.warning(timeout_message)
+            raise TimeoutError(timeout_message)
